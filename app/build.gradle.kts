@@ -3,6 +3,9 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val nexusSigningKeystorePath = System.getenv("NEXUS_SIGNING_KEYSTORE_PATH")
+val nexusSigningPassword = System.getenv("NEXUS_SIGNING_PASSWORD")
+
 android {
     namespace = "io.nexusassistant"
     compileSdk = 35
@@ -11,8 +14,8 @@ android {
         applicationId = "io.nexusassistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.5.0-background-voice-pack"
+        versionCode = 7
+        versionName = "0.5.1-stable-signing"
 
         testInstrumentationRunner = "android.app.Instrumentation"
 
@@ -21,8 +24,26 @@ android {
         }
     }
 
+    signingConfigs {
+        if (!nexusSigningKeystorePath.isNullOrBlank() &&
+            !nexusSigningPassword.isNullOrBlank()
+        ) {
+            create("nexusRelease") {
+                storeFile = file(nexusSigningKeystorePath)
+                storePassword = nexusSigningPassword
+                keyAlias = "nexus-assistant-release"
+                keyPassword = nexusSigningPassword
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+                enableV4Signing = true
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("nexusRelease")
             isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

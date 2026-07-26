@@ -36,6 +36,7 @@ import io.nexusassistant.voice.AndroidLocalTts
 import io.nexusassistant.voice.NexusLocalSpeechInput
 import io.nexusassistant.voice.VoicePackInstallState
 import io.nexusassistant.voice.VoicePackInstaller
+import io.nexusassistant.voice.VoicePackStore
 import io.nexusassistant.voice.VoiceActivationPreferences
 import io.nexusassistant.voice.VoiceActivationService
 
@@ -44,6 +45,8 @@ class MainActivity : Activity() {
     private lateinit var voiceButton: Button
     private lateinit var voicePackButton: Button
     private lateinit var voicePackStatus: TextView
+    private lateinit var verifiedInputButton: Button
+    private lateinit var verifiedInputStatus: TextView
     private lateinit var manualInput: EditText
     private lateinit var speechInput: NexusLocalSpeechInput
     private lateinit var localTts: AndroidLocalTts
@@ -54,7 +57,10 @@ class MainActivity : Activity() {
     private val router = CommandRouter()
     private val proofreader = RuleBasedRussianProofreader()
     private val voicePackListener: (VoicePackInstallState) -> Unit = { state ->
-        if (::voicePackButton.isInitialized) updateVoicePackUi(state)
+        if (::voicePackButton.isInitialized) {
+            updateVoicePackUi(state)
+            updateVoiceUi()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -79,6 +85,7 @@ class MainActivity : Activity() {
         super.onResume()
         voicePackInstaller.addListener(voicePackListener)
         if (::voiceButton.isInitialized) updateVoiceUi()
+        if (::verifiedInputButton.isInitialized) updateVerifiedInputUi()
     }
 
     override fun onPause() {
@@ -185,19 +192,25 @@ class MainActivity : Activity() {
 
         val parentCard = verticalCard()
         parentCard.addView(title("Настройка взрослого", 18f, TEXT, 0))
+        verifiedInputStatus = body("", 10, MUTED)
+        parentCard.addView(verifiedInputStatus)
+        verifiedInputButton = secondaryButton("") { toggleVerifiedInput() }
+        parentCard.addView(verifiedInputButton, fullWidth(12))
         parentCard.addView(
-            secondaryButton("Разрешить проверенный голосовой ввод") {
-                parentPolicyStore.setTextEntryEnabled(true)
-                status.text = "Проверенный голосовой ввод разрешён взрослым. Парольные поля всегда закрыты."
-            },
-            fullWidth(12),
-        )
-        parentCard.addView(
-            actionButton("Разрешения голосового управления экраном") {
+            actionButton("Открыть системный доступ к экрану") {
                 startActivity(executor.accessibilitySettingsIntent())
             },
             fullWidth(12),
         )
+        parentCard.addView(
+            body(
+                "Для вставки текста в другое приложение нужны оба разрешения: " +
+                    "родительское выше и системная служба Nexus Assistant.",
+                8,
+                MUTED,
+            ),
+        )
+        updateVerifiedInputUi()
         parentCard.addView(
             secondaryButton("Разрешить район для погоды") {
                 requestPermissions(
@@ -336,6 +349,53 @@ class MainActivity : Activity() {
             configuration.screenWidthDp >= TABLET_MIN_WIDTH_DP
     }
 
+    private fun toggleVerifiedInput() {
+        val enabled = !parentPolicyStore.read().textEntryEnabled
+        parentPolicyStore.setTextEntryEnabled(enabled)
+        updateVerifiedInputUi()
+
+        if (!enabled) {
+            status.text = "Проверенный голосовой ввод запрещён взрослым."
+            AlertDialog.Builder(this)
+                .setTitle("Голосовой ввод запрещён")
+                .setMessage("Нексус больше не сможет вставлять продиктованный текст в другие приложения.")
+                .setPositiveButton("Понятно", null)
+                .show()
+            return
+        }
+
+        status.text =
+            "Проверенный голосовой ввод разрешён. Парольные поля всегда остаются закрытыми."
+        AlertDialog.Builder(this)
+            .setTitle("Голосовой ввод разрешён")
+            .setMessage(
+                "Родительское разрешение сохранено. Чтобы Нексус действительно вставлял " +
+                    "проверенный текст в другие приложения, включи системную службу " +
+                    "«Nexus Assistant · голосовое управление». Парольные поля всегда закрыты.",
+            )
+            .setNegativeButton("Позже", null)
+            .setPositiveButton("Открыть настройки") { _, _ ->
+                startActivity(executor.accessibilitySettingsIntent())
+            }
+            .show()
+    }
+
+    private fun updateVerifiedInputUi() {
+        if (!::verifiedInputButton.isInitialized || !::verifiedInputStatus.isInitialized) return
+        val enabled = parentPolicyStore.read().textEntryEnabled
+        verifiedInputStatus.text = if (enabled) {
+            "Разрешение взрослого: ВКЛЮЧЕНО. Проверка орфографии и подтверждение ребёнком обязательны."
+        } else {
+            "Разрешение взрослого: ВЫКЛЮЧЕНО. Нексус не может вставлять текст в другие приложения."
+        }
+        verifiedInputStatus.setTextColor(if (enabled) AQUA else MUTED)
+        verifiedInputButton.text =
+            if (enabled) "Запретить проверенный голосовой ввод"
+            else "Разрешить проверенный голосовой ввод"
+        verifiedInputButton.backgroundTintList =
+            ColorStateList.valueOf(if (enabled) Color.rgb(48, 82, 75) else Color.rgb(35, 54, 72))
+    }
+
     private fun addResponsivePair(
         parent: LinearLayout,
         first: View,
@@ -371,8 +431,19 @@ class MainActivity : Activity() {
     }
 
     private fun toggleVoiceActivation() {
-        if (voicePreferences.isEnabled) stopVoiceService()
-        else if (hasVoicePermissions()) startVoiceService()
+        if (voicePreferences.isEnabled) {
+            stopVoiceService()
+            return
+        }
+        if (!VoicePackStore(applicationContext).isInstalled) {
+            status.text =
+                "Голосовая модель ещё не установлена. Сначала скачай «Локальный русский голос» — " +
+                    "без неё значок службы может быть виден, но распознавать речь нечем."
+            voicePackStatus.text =
+                "Нужен локальный пакет речи. Нажми кнопку загрузки; экран после этого можно выключить."
+            return
+        }
+        if (hasVoicePermissions()) startVoiceService()
         else requestVoicePermissions()
     }
 
@@ -395,6 +466,11 @@ class MainActivity : Activity() {
     }
 
     private fun startVoiceService() {
+        if (!VoicePackStore(applicationContext).isInstalled) {
+            status.text =
+                "Голос не запущен: локальная русская модель речи ещё не установлена."
+            return
+        }
         val intent = Intent(this, VoiceActivationService::class.java)
             .setAction(VoiceActivationService.ACTION_START)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
@@ -416,7 +492,12 @@ class MainActivity : Activity() {
 
     private fun updateVoiceUi() {
         val enabled = voicePreferences.isEnabled
-        voiceButton.text = if (enabled) "Остановить прослушивание" else "Включить голос по имени"
+        val voicePackReady = VoicePackStore(applicationContext).isInstalled
+        voiceButton.text = when {
+            enabled -> "Остановить прослушивание"
+            !voicePackReady -> "Сначала установить русский голос"
+            else -> "Включить голос по имени"
+        }
         voiceButton.backgroundTintList = ColorStateList.valueOf(if (enabled) GOLD else AQUA)
         voiceButton.setTextColor(Color.rgb(8, 18, 24))
     }

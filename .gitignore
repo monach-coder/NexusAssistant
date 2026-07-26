@@ -14,3 +14,5 @@ dist/
 models/
 *.jks
 *.keystore
+*.p12
+signing-private/
