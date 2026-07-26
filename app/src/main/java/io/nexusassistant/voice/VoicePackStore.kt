@@ -35,9 +35,11 @@ class VoicePackStore(context: Context) {
     companion object {
         const val PACK_ID = "nexus-russian-voice-v1"
         const val DOWNLOAD_SIZE_BYTES = 146_185_675L
-        const val DOWNLOAD_URL =
+        val DOWNLOAD_URLS = listOf(
             "https://github.com/monach-coder/NexusAssistant/releases/download/" +
-                "voice-pack-v1/nexus-russian-voice-v1.zip"
+                "voice-pack-v1/nexus-russian-voice-v1.zip",
+            "https://api.github.com/repos/monach-coder/NexusAssistant/releases/assets/490478694",
+        )
         const val DOWNLOAD_SHA256 =
             "7f200769b2805024f8ac8875c2d0fbe4d538b8b4fa58e9b0e7ebe053c84e3326"
 
@@ -165,36 +167,57 @@ class VoicePackInstaller private constructor(context: Context) {
     }
 
     private fun downloadPack(output: File) {
-        val connection = URL(VoicePackStore.DOWNLOAD_URL).openConnection() as HttpURLConnection
-        connection.instanceFollowRedirects = true
-        connection.connectTimeout = 20_000
-        connection.readTimeout = 45_000
-        connection.setRequestProperty("User-Agent", "NexusAssistant/${VoicePackStore.PACK_ID}")
-        connection.connect()
-        check(connection.responseCode in 200..299) {
-            "Сервер голосового пакета ответил кодом ${connection.responseCode}."
+        val failures = mutableListOf<String>()
+        for (url in VoicePackStore.DOWNLOAD_URLS) {
+            try {
+                downloadFrom(url, output)
+                return
+            } catch (error: Throwable) {
+                output.delete()
+                failures += "${URL(url).host}: ${error.message ?: error.javaClass.simpleName}"
+            }
         }
-        val total = connection.contentLengthLong.takeIf { it > 0 }
-            ?: VoicePackStore.DOWNLOAD_SIZE_BYTES
-        var received = 0L
-        var lastPercent = -1
-        BufferedInputStream(connection.inputStream).use { input ->
-            BufferedOutputStream(FileOutputStream(output)).use { file ->
-                val buffer = ByteArray(128 * 1024)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    file.write(buffer, 0, count)
-                    received += count
-                    val percent = ((received * 100) / total).toInt().coerceIn(0, 99)
-                    if (percent != lastPercent) {
-                        lastPercent = percent
-                        publish(VoicePackInstallState.Downloading(percent))
+        error(
+            "Не удалось найти сервер голосового пакета. Проверь Wi‑Fi, VPN и настройку " +
+                "«Частный DNS», затем повтори. ${failures.joinToString(" · ")}",
+        )
+    }
+
+    private fun downloadFrom(url: String, output: File) {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.instanceFollowRedirects = true
+            connection.connectTimeout = 20_000
+            connection.readTimeout = 45_000
+            connection.setRequestProperty("User-Agent", "NexusAssistant/${VoicePackStore.PACK_ID}")
+            connection.setRequestProperty("Accept", "application/octet-stream")
+            connection.connect()
+            check(connection.responseCode in 200..299) {
+                "сервер ответил кодом ${connection.responseCode}"
+            }
+            val total = connection.contentLengthLong.takeIf { it > 0 }
+                ?: VoicePackStore.DOWNLOAD_SIZE_BYTES
+            var received = 0L
+            var lastPercent = -1
+            BufferedInputStream(connection.inputStream).use { input ->
+                BufferedOutputStream(FileOutputStream(output)).use { file ->
+                    val buffer = ByteArray(128 * 1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        file.write(buffer, 0, count)
+                        received += count
+                        val percent = ((received * 100) / total).toInt().coerceIn(0, 99)
+                        if (percent != lastPercent) {
+                            lastPercent = percent
+                            publish(VoicePackInstallState.Downloading(percent))
+                        }
                     }
                 }
             }
+        } finally {
+            connection.disconnect()
         }
-        connection.disconnect()
     }
 
     private fun verifySha256(file: File) {

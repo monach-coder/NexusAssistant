@@ -11,8 +11,8 @@ android {
         applicationId = "io.nexusassistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.4.0-light-model-packs"
+        versionCode = 5
+        versionName = "0.4.1-voice-download-fallback"
 
         testInstrumentationRunner = "android.app.Instrumentation"
 
