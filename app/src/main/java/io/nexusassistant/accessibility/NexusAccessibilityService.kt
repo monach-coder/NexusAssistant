@@ -26,7 +26,7 @@ class NexusAccessibilityService : AccessibilityService() {
     private fun typeIntoFocusedField(text: String): Boolean {
         val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             ?: return false
-        if (!focused.isEditable) return false
+        if (!focused.isEditable || focused.isPassword) return false
 
         val arguments = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
@@ -65,4 +65,3 @@ class NexusAccessibilityService : AccessibilityService() {
             current.get()?.clickVisibleLabel(label) == true
     }
 }
-

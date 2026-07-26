@@ -1,11 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.NexusAssistant" parent="@android:style/Theme.Material.Light.NoActionBar">
+    <style name="Theme.NexusAssistant" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#6A45FF</item>
-        <item name="android:navigationBarColor">#151126</item>
-        <item name="android:statusBarColor">#151126</item>
+        <item name="android:colorAccent">@color/nexus_aqua</item>
+        <item name="android:navigationBarColor">@color/nexus_background</item>
+        <item name="android:statusBarColor">@color/nexus_background</item>
         <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+
+    <style name="Theme.NexusAssistant.Starting" parent="Theme.NexusAssistant">
+        <item name="android:windowBackground">@drawable/nexus_splash_background</item>
     </style>
 </resources>
-

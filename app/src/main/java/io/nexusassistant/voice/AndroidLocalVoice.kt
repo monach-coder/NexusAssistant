@@ -15,7 +15,15 @@ import java.util.Locale
 
 interface LocalSpeechInput {
     val isAvailable: Boolean
-    fun listen(onText: (String) -> Unit, reportError: (String) -> Unit)
+
+    fun listen(
+        onText: (String) -> Unit,
+        reportError: (String) -> Unit,
+        onReady: () -> Unit = {},
+        onPartial: (String) -> Unit = {},
+        onFinished: () -> Unit = {},
+    )
+
     fun destroy()
 }
 
@@ -26,33 +34,43 @@ class AndroidOnDeviceSpeechInput(private val context: Context) : LocalSpeechInpu
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
 
-    override fun listen(onText: (String) -> Unit, reportError: (String) -> Unit) {
+    override fun listen(
+        onText: (String) -> Unit,
+        reportError: (String) -> Unit,
+        onReady: () -> Unit,
+        onPartial: (String) -> Unit,
+        onFinished: () -> Unit,
+    ) {
         if (!isAvailable) {
             reportError("На устройстве пока нет локальной модели распознавания речи.")
+            onFinished()
             return
         }
 
         recognizer?.destroy()
         recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context).apply {
             setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) = Unit
+                override fun onReadyForSpeech(params: Bundle?) = onReady()
                 override fun onBeginningOfSpeech() = Unit
                 override fun onRmsChanged(rmsdB: Float) = Unit
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
                 override fun onEndOfSpeech() = Unit
-                override fun onPartialResults(partialResults: Bundle?) = Unit
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
                 override fun onError(error: Int) {
                     reportError("Не получилось расслышать. Код: $error")
+                    onFinished()
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    partialResults.firstResult()?.let(onPartial)
                 }
 
                 override fun onResults(results: Bundle?) {
-                    val text = results
-                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
+                    val text = results.firstResult()
                     if (text.isNullOrBlank()) reportError("Я ничего не расслышал.")
                     else onText(text)
+                    onFinished()
                 }
             })
             startListening(
@@ -63,6 +81,7 @@ class AndroidOnDeviceSpeechInput(private val context: Context) : LocalSpeechInpu
                     )
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
                     putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 },
             )
@@ -73,6 +92,10 @@ class AndroidOnDeviceSpeechInput(private val context: Context) : LocalSpeechInpu
         recognizer?.destroy()
         recognizer = null
     }
+
+    private fun Bundle?.firstResult(): String? = this
+        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+        ?.firstOrNull()
 }
 
 class AndroidLocalTts(
@@ -94,7 +117,7 @@ class AndroidLocalTts(
                 ?.maxByOrNull { it.quality }
             ready = localRussianVoice != null
             localRussianVoice?.let(engine::setVoice)
-            engine.setSpeechRate(0.92f)
+            engine.setSpeechRate(0.9f)
             onReadyChanged(ready)
         }
     }

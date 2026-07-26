@@ -22,6 +22,14 @@ class ParentPolicyStore(context: Context) {
         screenControlEnabled = preferences.getBoolean(KEY_SCREEN_CONTROL, false),
     )
 
+    /**
+     * Foundation setup control. It is deliberately explicit and defaults off.
+     * The next parent layer will put this mutation behind the local parent PIN.
+     */
+    fun setTextEntryEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_TEXT_ENTRY, enabled).apply()
+    }
+
     private companion object {
         const val FILE_NAME = "parent_policy"
         const val KEY_ALLOWED_PACKAGES = "allowed_packages"

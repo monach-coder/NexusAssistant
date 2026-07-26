@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.NexusAssistant.Starting" parent="Theme.NexusAssistant">
+        <item name="android:windowSplashScreenBackground">@color/nexus_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/nexus_emblem</item>
+        <item name="android:windowSplashScreenAnimationDuration">700</item>
+        <item name="android:postSplashScreenTheme">@style/Theme.NexusAssistant</item>
+    </style>
+</resources>
