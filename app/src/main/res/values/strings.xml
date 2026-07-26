@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Nexus Assistant</string>
+    <string name="accessibility_service_name">Nexus Assistant · голосовое управление</string>
+    <string name="accessibility_service_description">Помогает ребёнку вводить проверенный текст и нажимать разрешённые элементы по голосовой команде. Действия ограничиваются локальной политикой родителя.</string>
+</resources>

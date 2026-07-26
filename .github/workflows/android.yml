@@ -1,0 +1,102 @@
+name: Android foundation
+
+on:
+  push:
+    branches:
+      - main
+      - agent/foundation-local-child-assistant
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Cache pinned local voice models
+        uses: actions/cache@v4
+        with:
+          path: .voice-cache
+          key: nexus-sherpa-runtime-1.13.4
+
+      - name: Prepare verified local voice runtime
+        env:
+          NEXUS_VOICE_CACHE: ${{ github.workspace }}/.voice-cache
+        run: bash scripts/prepare-sherpa-runtime.sh
+
+      - name: Unit tests
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: Restore stable release signing key
+        if: github.event_name != 'pull_request'
+        env:
+          NEXUS_KEYSTORE_B64: ${{ secrets.NEXUS_ASSISTANT_KEYSTORE_B64 }}
+          NEXUS_KEYSTORE_PASSWORD: ${{ secrets.NEXUS_ASSISTANT_SIGNING_PASSWORD }}
+        run: |
+          test -n "${NEXUS_KEYSTORE_B64}" ||
+            { echo "::error::NEXUS_ASSISTANT_KEYSTORE_B64 is not configured"; exit 1; }
+          test -n "${NEXUS_KEYSTORE_PASSWORD}" ||
+            { echo "::error::NEXUS_ASSISTANT_SIGNING_PASSWORD is not configured"; exit 1; }
+          printf '%s' "${NEXUS_KEYSTORE_B64}" |
+            base64 --decode > "${RUNNER_TEMP}/nexus-assistant-release.p12"
+          chmod 600 "${RUNNER_TEMP}/nexus-assistant-release.p12"
+          echo "NEXUS_SIGNING_KEYSTORE_PATH=${RUNNER_TEMP}/nexus-assistant-release.p12" \
+            >> "${GITHUB_ENV}"
+          echo "NEXUS_SIGNING_PASSWORD=${NEXUS_KEYSTORE_PASSWORD}" >> "${GITHUB_ENV}"
+
+      - name: Build signed release APK
+        if: github.event_name != 'pull_request'
+        run: gradle assembleRelease --stacktrace
+
+      - name: Verify pinned release certificate
+        if: github.event_name != 'pull_request'
+        env:
+          EXPECTED_CERT_SHA256: b2aed46e78e3328004e8aac0da3be271043ec06fa970a660c4a31977d4899fca
+        run: |
+          apk="app/build/outputs/apk/release/app-release.apk"
+          signing_report="$("${ANDROID_HOME}/build-tools/35.0.0/apksigner" \
+            verify --verbose --print-certs "${apk}")"
+          printf '%s\n' "${signing_report}"
+          printf '%s\n' "${signing_report}" |
+            grep -Fq "Signer #1 certificate SHA-256 digest: ${EXPECTED_CERT_SHA256}" ||
+            { echo "::error::Release certificate does not match the pinned Nexus key"; exit 1; }
+
+      - name: Build PR test APK
+        if: github.event_name == 'pull_request'
+        run: gradle assembleDebug --stacktrace
+
+      - name: Upload signed lightweight installer
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-assistant-signed-release
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - name: Upload PR test APK
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-assistant-pr-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
