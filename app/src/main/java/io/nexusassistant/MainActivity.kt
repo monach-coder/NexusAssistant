@@ -25,6 +25,7 @@ import io.nexusassistant.command.CommandRouter
 import io.nexusassistant.device.DeviceHealthMonitor
 import io.nexusassistant.device.DeviceHealthNarrator
 import io.nexusassistant.execution.CommandExecutor
+import io.nexusassistant.location.AndroidDeviceLocationContext
 import io.nexusassistant.safety.ChildSafetyPolicy
 import io.nexusassistant.safety.ParentPolicyStore
 import io.nexusassistant.text.RuleBasedRussianProofreader
@@ -80,9 +81,14 @@ class MainActivity : Activity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != REQUEST_VOICE) return
-        if (hasVoicePermissions()) startVoiceService()
-        else status.text = "Чтобы голос был честно виден и работал, разреши микрофон и уведомления."
+        when (requestCode) {
+            REQUEST_VOICE -> {
+                if (hasVoicePermissions()) startVoiceService()
+                else status.text =
+                    "Чтобы голос был честно виден и работал, разреши микрофон и уведомления."
+            }
+            REQUEST_LOCATION -> showLocationStatus()
+        }
     }
 
     private fun buildContent(): ScrollView {
@@ -161,6 +167,15 @@ class MainActivity : Activity() {
                 startActivity(executor.accessibilitySettingsIntent())
             },
             fullWidth(12),
+        )
+        parentCard.addView(
+            secondaryButton("Разрешить район для погоды") {
+                requestPermissions(
+                    arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION),
+                    REQUEST_LOCATION,
+                )
+            },
+            fullWidth(10),
         )
         content.addView(parentCard, fullWidth(14))
 
@@ -288,6 +303,21 @@ class MainActivity : Activity() {
         ).joinToString("\n")
     }
 
+    private fun showLocationStatus() {
+        val granted = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            status.text = "Местоположение не разрешено. Погода будет недоступна."
+            return
+        }
+        val snapshot = AndroidDeviceLocationContext(applicationContext).snapshot()
+        status.text = if (snapshot == null) {
+            "Доступ к примерному району разрешён. Жду первое системное определение места."
+        } else {
+            "Примерный район для погоды доступен. Точные координаты в память не записываются."
+        }
+    }
+
     private fun verticalCard() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(18), dp(18), dp(18), dp(18))
@@ -353,6 +383,7 @@ class MainActivity : Activity() {
 
     private companion object {
         const val REQUEST_VOICE = 100
+        const val REQUEST_LOCATION = 101
         val BG = Color.rgb(11, 16, 24)
         val PANEL = Color.rgb(17, 28, 40)
         val LINE = Color.rgb(41, 64, 84)

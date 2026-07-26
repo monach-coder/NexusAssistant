@@ -24,6 +24,7 @@ import io.nexusassistant.identity.Introduction
 import io.nexusassistant.identity.IntroductionParser
 import io.nexusassistant.identity.NotInstalledVoiceIdentityEngine
 import io.nexusassistant.identity.VoiceProfileRegistry
+import io.nexusassistant.memory.ConfidentialMemoryManager
 import io.nexusassistant.safety.ChildSafetyPolicy
 import io.nexusassistant.safety.ParentPolicyStore
 import io.nexusassistant.text.ProofreadResult
@@ -53,6 +54,7 @@ class VoiceActivationService : Service() {
     private lateinit var speechInput: AndroidOnDeviceSpeechInput
     private lateinit var localTts: AndroidLocalTts
     private lateinit var executor: CommandExecutor
+    private lateinit var confidentialMemory: ConfidentialMemoryManager
     private lateinit var wakePhraseParser: WakePhraseParser
     private var mode = Mode.WAKE_NAME
     private var pendingText: ProofreadResult? = null
@@ -71,6 +73,7 @@ class VoiceActivationService : Service() {
             ParentPolicyStore(applicationContext),
             ChildSafetyPolicy(),
         )
+        confidentialMemory = ConfidentialMemoryManager(applicationContext)
         createNotificationChannel()
     }
 
@@ -156,6 +159,7 @@ class VoiceActivationService : Service() {
                     mode = Mode.COMMAND
                     updateNotification("${preferences.assistantName} услышал имя", "Теперь скажи команду")
                     localTts.speak("Я здесь. Что сделать?")
+                    confidentialMemory.observeAssistantReply("Я здесь. Что сделать?")
                     nextListenDelayMs = 1_250L
                 } else {
                     processCommand(command)
@@ -167,6 +171,7 @@ class VoiceActivationService : Service() {
     }
 
     private fun processCommand(text: String) {
+        confidentialMemory.observeChildUtterance(text)
         val introduction = introductionParser.parse(text)
         if (introduction != null) {
             beginIntroduction(introduction)
@@ -178,6 +183,7 @@ class VoiceActivationService : Service() {
             else -> {
                 val reply = executor.execute(command)
                 localTts.speak(reply)
+                confidentialMemory.observeAssistantReply(reply)
                 updateNotification("${preferences.assistantName} выполнил команду", reply)
                 mode = Mode.WAKE_NAME
                 nextListenDelayMs = 1_500L
@@ -198,6 +204,7 @@ class VoiceActivationService : Service() {
         }
         updateNotification("Новое знакомство", reply)
         localTts.speak(reply)
+        confidentialMemory.observeAssistantReply(reply)
         nextListenDelayMs = 2_500L
     }
 
@@ -217,10 +224,14 @@ class VoiceActivationService : Service() {
             "Я проверил текст. Правильно так: ${result.corrected} " +
                 "$changes. Скажи: да, пиши. Или: нет.",
         )
+        confidentialMemory.observeAssistantReply(
+            "Я проверил текст. Правильно так: ${result.corrected}",
+        )
         nextListenDelayMs = 2_000L
     }
 
     private fun handleTextConfirmation(text: String) {
+        confidentialMemory.observeChildUtterance(text)
         val normalized = text.lowercase()
         when {
             CONFIRM_WORDS.any(normalized::contains) -> {
@@ -252,6 +263,7 @@ class VoiceActivationService : Service() {
     private fun resetToWakeName(reply: String) {
         mode = Mode.WAKE_NAME
         localTts.speak(reply)
+        confidentialMemory.observeAssistantReply(reply)
         updateNotification("${preferences.assistantName} готов", reply)
         nextListenDelayMs = 1_500L
     }
