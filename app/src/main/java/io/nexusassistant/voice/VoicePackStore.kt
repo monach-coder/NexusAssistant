@@ -6,6 +6,7 @@ package io.nexusassistant.voice
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -99,15 +100,16 @@ class VoicePackInstaller private constructor(context: Context) {
         listeners -= listener
     }
 
-    fun install(allowMetered: Boolean = false) {
+    fun install(allowAnyNetwork: Boolean = false) {
         if (store.isInstalled) {
             publish(VoicePackInstallState.Installed)
             return
         }
-        if (!allowMetered && isMetered()) {
+        if (!canUseNetworkForVoicePack(allowAnyNetwork, isWifiConnected())) {
             publish(
                 VoicePackInstallState.Failed(
-                    "Подключись к Wi‑Fi: пакет русского голоса занимает около 140 МБ.",
+                    "Wi‑Fi не подключён или скрыт настройками устройства. " +
+                        "Подключись к Wi‑Fi либо выбери «Через любую сеть».",
                 ),
             )
             return
@@ -115,7 +117,7 @@ class VoicePackInstaller private constructor(context: Context) {
 
         val intent = Intent(appContext, VoicePackDownloadService::class.java)
             .setAction(VoicePackDownloadService.ACTION_DOWNLOAD)
-            .putExtra(VoicePackDownloadService.EXTRA_ALLOW_METERED, allowMetered)
+            .putExtra(VoicePackDownloadService.EXTRA_ALLOW_ANY_NETWORK, allowAnyNetwork)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             appContext.startForegroundService(intent)
         } else {
@@ -123,7 +125,7 @@ class VoicePackInstaller private constructor(context: Context) {
         }
     }
 
-    internal fun installInForeground(allowMetered: Boolean): VoicePackInstallState {
+    internal fun installInForeground(allowAnyNetwork: Boolean): VoicePackInstallState {
         if (store.isInstalled) {
             publish(VoicePackInstallState.Installed)
             return state
@@ -135,12 +137,13 @@ class VoicePackInstaller private constructor(context: Context) {
         val staging = File(modelsRoot, ".${VoicePackStore.PACK_ID}.staging")
         val backup = File(modelsRoot, ".${VoicePackStore.PACK_ID}.backup")
         try {
-            check(allowMetered || !isMetered()) {
-                "Wi‑Fi отключился. Скачанная часть сохранена — подключись к Wi‑Fi и продолжи."
+            check(canUseNetworkForVoicePack(allowAnyNetwork, isWifiConnected())) {
+                "Wi‑Fi не подключён. Скачанная часть сохранена — подключись к Wi‑Fi " +
+                    "либо выбери «Через любую сеть»."
             }
             modelsRoot.mkdirs()
             download.parentFile?.mkdirs()
-            downloadPack(download, allowMetered)
+            downloadPack(download, allowAnyNetwork)
             publish(VoicePackInstallState.Verifying)
             verifySha256(download)
             publish(VoicePackInstallState.Installing)
@@ -192,16 +195,23 @@ class VoicePackInstaller private constructor(context: Context) {
         )
     }
 
-    private fun isMetered(): Boolean =
-        appContext.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
+    private fun isWifiConnected(): Boolean {
+        val connectivity =
+            appContext.getSystemService(ConnectivityManager::class.java)
+        return connectivity.allNetworks.any { network ->
+            val capabilities = connectivity.getNetworkCapabilities(network)
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true &&
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
+    }
 
-    private fun downloadPack(output: File, allowMetered: Boolean) {
+    private fun downloadPack(output: File, allowAnyNetwork: Boolean) {
         if (output.length() == VoicePackStore.DOWNLOAD_SIZE_BYTES) return
         val failures = mutableListOf<String>()
         repeat(MAX_DOWNLOAD_ROUNDS) { round ->
             for (url in VoicePackStore.DOWNLOAD_URLS) {
                 try {
-                    downloadFrom(url, output, allowMetered)
+                    downloadFrom(url, output, allowAnyNetwork)
                     check(output.length() == VoicePackStore.DOWNLOAD_SIZE_BYTES) {
                         "получено ${output.length()} из ${VoicePackStore.DOWNLOAD_SIZE_BYTES} байт"
                     }
@@ -215,12 +225,12 @@ class VoicePackInstaller private constructor(context: Context) {
             }
         }
         error(
-            "Загрузка прервалась, но уже скачанная часть сохранена. Проверь Wi‑Fi, VPN и " +
+            "Загрузка прервалась, но уже скачанная часть сохранена. Проверь интернет, VPN и " +
                 "«Частный DNS», затем нажми «Продолжить». ${failures.takeLast(2).joinToString(" · ")}",
         )
     }
 
-    private fun downloadFrom(url: String, output: File, allowMetered: Boolean) {
+    private fun downloadFrom(url: String, output: File, allowAnyNetwork: Boolean) {
         var existingBytes = output.length()
         if (existingBytes > VoicePackStore.DOWNLOAD_SIZE_BYTES) {
             output.delete()
@@ -265,8 +275,14 @@ class VoicePackInstaller private constructor(context: Context) {
                         while (true) {
                             val count = input.read(buffer)
                             if (count < 0) break
-                            check(allowMetered || !isMetered()) {
-                                "Wi‑Fi отключился. Скачанная часть сохранена."
+                            check(
+                                canUseNetworkForVoicePack(
+                                    allowAnyNetwork,
+                                    isWifiConnected(),
+                                ),
+                            ) {
+                                "Wi‑Fi отключился. Скачанная часть сохранена. " +
+                                    "Подключись снова либо выбери «Через любую сеть»."
                             }
                             file.write(buffer, 0, count)
                             received += count
@@ -360,3 +376,8 @@ class VoicePackInstaller private constructor(context: Context) {
             }
     }
 }
+
+internal fun canUseNetworkForVoicePack(
+    allowAnyNetwork: Boolean,
+    wifiConnected: Boolean,
+): Boolean = allowAnyNetwork || wifiConnected

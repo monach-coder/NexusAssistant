@@ -63,11 +63,11 @@ class VoicePackDownloadService : Service() {
         }
         if (!workRunning.compareAndSet(false, true)) return START_REDELIVER_INTENT
 
-        val allowMetered = intent.getBooleanExtra(EXTRA_ALLOW_METERED, false)
+        val allowAnyNetwork = intent.getBooleanExtra(EXTRA_ALLOW_ANY_NETWORK, false)
         worker.execute {
             acquireCpuWakeLock()
             val finalState = try {
-                installer.installInForeground(allowMetered)
+                installer.installInForeground(allowAnyNetwork)
             } finally {
                 releaseCpuWakeLock()
                 workRunning.set(false)
@@ -225,7 +225,7 @@ class VoicePackDownloadService : Service() {
 
     companion object {
         const val ACTION_DOWNLOAD = "io.nexusassistant.action.DOWNLOAD_VOICE_PACK"
-        const val EXTRA_ALLOW_METERED = "allow_metered"
+        const val EXTRA_ALLOW_ANY_NETWORK = "allow_any_network"
         private const val CHANNEL_ID = "nexus_model_downloads"
         private const val NOTIFICATION_ID = 1106
         private const val MAX_WAKE_LOCK_MS = 2L * 60L * 60L * 1_000L

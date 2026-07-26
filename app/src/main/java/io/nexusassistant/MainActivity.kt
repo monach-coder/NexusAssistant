@@ -54,6 +54,7 @@ class MainActivity : Activity() {
     private lateinit var voicePreferences: VoiceActivationPreferences
     private lateinit var parentPolicyStore: ParentPolicyStore
     private lateinit var voicePackInstaller: VoicePackInstaller
+    private var pendingVoicePackAllowAnyNetwork = false
     private val router = CommandRouter()
     private val proofreader = RuleBasedRussianProofreader()
     private val voicePackListener: (VoicePackInstallState) -> Unit = { state ->
@@ -113,8 +114,9 @@ class MainActivity : Activity() {
             }
             REQUEST_LOCATION -> showLocationStatus()
             REQUEST_VOICE_PACK -> {
-                if (hasNotificationPermission()) startVoicePackDownload()
-                else voicePackStatus.text =
+                if (hasNotificationPermission()) {
+                    startVoicePackDownload(pendingVoicePackAllowAnyNetwork)
+                } else voicePackStatus.text =
                     "Нужно разрешить уведомления: загрузка работает в фоне и всегда видна в шторке."
             }
         }
@@ -276,20 +278,30 @@ class MainActivity : Activity() {
             .setMessage(
                 "Пакет занимает около 140 МБ. Он скачивается из нашего GitHub Release, " +
                     "проверяется по SHA‑256 и после установки работает без интернета. " +
-                    "Экран можно выключить — загрузка продолжится в фоне.",
+                    "Экран можно выключить — загрузка продолжится в фоне.\n\n" +
+                    "Можно выбрать Wi‑Fi или любую доступную сеть. Во втором случае " +
+                    "приложение может использовать около 140 МБ мобильного трафика.",
             )
             .setNegativeButton("Не сейчас", null)
             .setPositiveButton("Скачать по Wi‑Fi") { _, _ ->
-                if (hasNotificationPermission()) {
-                    startVoicePackDownload()
-                } else {
-                    requestPermissions(
-                        arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                        REQUEST_VOICE_PACK,
-                    )
-                }
+                requestVoicePackDownload(allowAnyNetwork = false)
+            }
+            .setNeutralButton("Через любую сеть") { _, _ ->
+                requestVoicePackDownload(allowAnyNetwork = true)
             }
             .show()
+    }
+
+    private fun requestVoicePackDownload(allowAnyNetwork: Boolean) {
+        pendingVoicePackAllowAnyNetwork = allowAnyNetwork
+        if (hasNotificationPermission()) {
+            startVoicePackDownload(allowAnyNetwork)
+        } else {
+            requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                REQUEST_VOICE_PACK,
+            )
+        }
     }
 
     private fun hasNotificationPermission(): Boolean =
@@ -297,10 +309,16 @@ class MainActivity : Activity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
 
-    private fun startVoicePackDownload() {
-        voicePackInstaller.install(allowMetered = false)
+    private fun startVoicePackDownload(allowAnyNetwork: Boolean) {
+        voicePackInstaller.install(allowAnyNetwork)
         voicePackStatus.text =
-            "Запускаю фоновую загрузку. Её ход будет виден в шторке; экран можно выключить."
+            if (allowAnyNetwork) {
+                "Запускаю фоновую загрузку через доступную сеть, включая мобильную. " +
+                    "Её ход будет виден в шторке; экран можно выключить."
+            } else {
+                "Запускаю фоновую загрузку по Wi‑Fi. Её ход будет виден в шторке; " +
+                    "экран можно выключить."
+            }
     }
 
     private fun updateVoicePackUi(state: VoicePackInstallState) {

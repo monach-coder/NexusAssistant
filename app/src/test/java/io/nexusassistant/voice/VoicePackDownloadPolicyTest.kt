@@ -9,6 +9,35 @@ import kotlin.test.assertFailsWith
 
 class VoicePackDownloadPolicyTest {
     @Test
+    fun `wifi-only mode requires a connected wifi transport`() {
+        assertEquals(
+            false,
+            canUseNetworkForVoicePack(
+                allowAnyNetwork = false,
+                wifiConnected = false,
+            ),
+        )
+        assertEquals(
+            true,
+            canUseNetworkForVoicePack(
+                allowAnyNetwork = false,
+                wifiConnected = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `any-network mode also allows mobile or vpn transport`() {
+        assertEquals(
+            true,
+            canUseNetworkForVoicePack(
+                allowAnyNetwork = true,
+                wifiConnected = false,
+            ),
+        )
+    }
+
+    @Test
     fun `partial response appends to saved bytes`() {
         assertEquals(
             DownloadWriteMode.APPEND,
