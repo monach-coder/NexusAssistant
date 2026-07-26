@@ -27,6 +27,30 @@ interface LocalSpeechInput {
     fun destroy()
 }
 
+class NexusLocalSpeechInput(context: Context) : LocalSpeechInput {
+    private val neural = SherpaRussianSpeechInput(context)
+    private val system = AndroidOnDeviceSpeechInput(context)
+
+    override val isAvailable: Boolean
+        get() = neural.isAvailable || system.isAvailable
+
+    override fun listen(
+        onText: (String) -> Unit,
+        reportError: (String) -> Unit,
+        onReady: () -> Unit,
+        onPartial: (String) -> Unit,
+        onFinished: () -> Unit,
+    ) {
+        val delegate = if (neural.isAvailable) neural else system
+        delegate.listen(onText, reportError, onReady, onPartial, onFinished)
+    }
+
+    override fun destroy() {
+        neural.destroy()
+        system.destroy()
+    }
+}
+
 class AndroidOnDeviceSpeechInput(private val context: Context) : LocalSpeechInput {
     private var recognizer: SpeechRecognizer? = null
 
@@ -102,6 +126,7 @@ class AndroidLocalTts(
     context: Context,
     private val onReadyChanged: (Boolean) -> Unit = {},
 ) {
+    private val neuralTts = SherpaRussianTts(context)
     private var ready = false
     private var tts: TextToSpeech? = null
 
@@ -115,7 +140,7 @@ class AndroidLocalTts(
             val localRussianVoice = engine.voices
                 ?.filter { !it.isNetworkConnectionRequired && it.locale.language == "ru" }
                 ?.maxByOrNull { it.quality }
-            ready = localRussianVoice != null
+            ready = neuralTts.isAvailable || localRussianVoice != null
             localRussianVoice?.let(engine::setVoice)
             engine.setSpeechRate(0.9f)
             onReadyChanged(ready)
@@ -123,12 +148,14 @@ class AndroidLocalTts(
     }
 
     fun speak(text: String): Boolean {
+        if (neuralTts.speak(text)) return true
         if (!ready) return false
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "nexus-reply")
         return true
     }
 
     fun destroy() {
+        neuralTts.destroy()
         tts?.stop()
         tts?.shutdown()
         tts = null

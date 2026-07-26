@@ -51,7 +51,7 @@ class VoiceActivationService : Service() {
     private val voiceProfiles = VoiceProfileRegistry()
     private val voiceIdentityEngine = NotInstalledVoiceIdentityEngine()
     private lateinit var preferences: VoiceActivationPreferences
-    private lateinit var speechInput: AndroidOnDeviceSpeechInput
+    private lateinit var speechInput: NexusLocalSpeechInput
     private lateinit var localTts: AndroidLocalTts
     private lateinit var executor: CommandExecutor
     private lateinit var confidentialMemory: ConfidentialMemoryManager
@@ -66,7 +66,7 @@ class VoiceActivationService : Service() {
         super.onCreate()
         preferences = VoiceActivationPreferences(this)
         wakePhraseParser = WakePhraseParser(preferences.assistantName)
-        speechInput = AndroidOnDeviceSpeechInput(this)
+        speechInput = NexusLocalSpeechInput(this)
         localTts = AndroidLocalTts(this)
         executor = CommandExecutor(
             applicationContext,
@@ -115,6 +115,7 @@ class VoiceActivationService : Service() {
                 "${preferences.assistantName}: нужна локальная модель речи",
                 "Открой приложение, чтобы увидеть состояние",
             )
+            scheduleListening(10_000L)
             return
         }
 

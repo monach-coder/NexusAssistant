@@ -11,10 +11,14 @@ android {
         applicationId = "io.nexusassistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0-private-family-location"
+        versionCode = 4
+        versionName = "0.4.0-light-model-packs"
 
         testInstrumentationRunner = "android.app.Instrumentation"
+
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
     buildTypes {
@@ -35,8 +39,13 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    androidResources {
+        noCompress += listOf("onnx", "bin", "model")
+    }
 }
 
 dependencies {
+    implementation(files("libs/sherpa-onnx-1.13.4.aar"))
     testImplementation(kotlin("test"))
 }

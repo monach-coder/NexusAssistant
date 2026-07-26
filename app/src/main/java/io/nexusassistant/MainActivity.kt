@@ -5,9 +5,11 @@ package io.nexusassistant
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -31,21 +33,29 @@ import io.nexusassistant.safety.ParentPolicyStore
 import io.nexusassistant.text.RuleBasedRussianProofreader
 import io.nexusassistant.ui.NexusEmblemView
 import io.nexusassistant.voice.AndroidLocalTts
-import io.nexusassistant.voice.AndroidOnDeviceSpeechInput
+import io.nexusassistant.voice.NexusLocalSpeechInput
+import io.nexusassistant.voice.VoicePackInstallState
+import io.nexusassistant.voice.VoicePackInstaller
 import io.nexusassistant.voice.VoiceActivationPreferences
 import io.nexusassistant.voice.VoiceActivationService
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var voiceButton: Button
+    private lateinit var voicePackButton: Button
+    private lateinit var voicePackStatus: TextView
     private lateinit var manualInput: EditText
-    private lateinit var speechInput: AndroidOnDeviceSpeechInput
+    private lateinit var speechInput: NexusLocalSpeechInput
     private lateinit var localTts: AndroidLocalTts
     private lateinit var executor: CommandExecutor
     private lateinit var voicePreferences: VoiceActivationPreferences
     private lateinit var parentPolicyStore: ParentPolicyStore
+    private lateinit var voicePackInstaller: VoicePackInstaller
     private val router = CommandRouter()
     private val proofreader = RuleBasedRussianProofreader()
+    private val voicePackListener: (VoicePackInstallState) -> Unit = { state ->
+        if (::voicePackButton.isInitialized) updateVoicePackUi(state)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.Theme_NexusAssistant)
@@ -58,7 +68,8 @@ class MainActivity : Activity() {
             ChildSafetyPolicy(),
         )
         voicePreferences = VoiceActivationPreferences(applicationContext)
-        speechInput = AndroidOnDeviceSpeechInput(applicationContext)
+        voicePackInstaller = VoicePackInstaller.get(applicationContext)
+        speechInput = NexusLocalSpeechInput(applicationContext)
         localTts = AndroidLocalTts(applicationContext)
         setContentView(buildContent())
         showDeviceHealth()
@@ -66,7 +77,13 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        voicePackInstaller.addListener(voicePackListener)
         if (::voiceButton.isInitialized) updateVoiceUi()
+    }
+
+    override fun onPause() {
+        voicePackInstaller.removeListener(voicePackListener)
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -92,10 +109,12 @@ class MainActivity : Activity() {
     }
 
     private fun buildContent(): ScrollView {
+        val wideLayout = shouldUseWideLayout()
+        val horizontalPadding = if (wideLayout) 28 else 16
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(24), dp(28), dp(24), dp(38))
+            setPadding(dp(horizontalPadding), dp(24), dp(horizontalPadding), dp(38))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(BG, Color.rgb(12, 20, 30), Color.rgb(8, 13, 20)),
@@ -111,7 +130,6 @@ class MainActivity : Activity() {
         wakeCard.addView(body("Помощник услышит имя, покажет это в шторке и будет ждать голосовую команду.", 14))
         voiceButton = actionButton("Включить голос по имени") { toggleVoiceActivation() }
         wakeCard.addView(voiceButton, fullWidth(18))
-        content.addView(wakeCard, fullWidth(26))
 
         status = TextView(this).apply {
             textSize = 16f
@@ -120,7 +138,16 @@ class MainActivity : Activity() {
             setPadding(dp(18), dp(18), dp(18), dp(18))
             background = rounded(PANEL, LINE, 16)
         }
-        content.addView(status, fullWidth(14))
+
+        val voicePackCard = verticalCard()
+        voicePackCard.addView(title("Локальный русский голос", 20f, GOLD, 0))
+        voicePackStatus = body("", 12, MUTED)
+        voicePackCard.addView(voicePackStatus)
+        voicePackButton = secondaryButton("Скачать русский голос") {
+            confirmVoicePackDownload()
+        }
+        voicePackCard.addView(voicePackButton, fullWidth(12))
+        updateVoicePackUi(voicePackInstaller.state)
 
         val writingCard = verticalCard()
         writingCard.addView(title("Голосовая грамотность", 20f, GOLD, 0))
@@ -132,7 +159,6 @@ class MainActivity : Activity() {
             ),
         )
         writingCard.addView(body("Пример: «Нексус, напиши мама я скоро приду»", 8, AQUA))
-        content.addView(writingCard, fullWidth(14))
 
         val peopleCard = verticalCard()
         peopleCard.addView(title("Знакомство с близкими", 20f, AQUA, 0))
@@ -151,7 +177,6 @@ class MainActivity : Activity() {
                 GOLD,
             ),
         )
-        content.addView(peopleCard, fullWidth(14))
 
         val parentCard = verticalCard()
         parentCard.addView(title("Настройка взрослого", 18f, TEXT, 0))
@@ -177,7 +202,6 @@ class MainActivity : Activity() {
             },
             fullWidth(10),
         )
-        content.addView(parentCard, fullWidth(14))
 
         val testCard = verticalCard()
         testCard.addView(title("Проверка вручную", 17f, MUTED, 0))
@@ -197,19 +221,25 @@ class MainActivity : Activity() {
             },
             fullWidth(10),
         )
+
+        addResponsivePair(content, wakeCard, status, 26, wideLayout)
+        addResponsivePair(content, voicePackCard, writingCard, 14, wideLayout)
+        addResponsivePair(content, peopleCard, parentCard, 14, wideLayout)
         content.addView(testCard, fullWidth(14))
 
         content.addView(
             body(
                 "Без рекламы и нашей телеметрии. Голос, проверка текста, команды и технические " +
-                    "данные остаются на планшете.",
+                    "данные остаются на устройстве.",
                 22,
                 MUTED,
             ).apply { gravity = Gravity.CENTER },
         )
 
         return ScrollView(this).apply {
+            id = R.id.nexus_root_scroll
             isFillViewport = true
+            isSaveEnabled = true
             setBackgroundColor(BG)
             addView(
                 content,
@@ -219,6 +249,99 @@ class MainActivity : Activity() {
                 ),
             )
         }
+    }
+
+    private fun confirmVoicePackDownload() {
+        if (voicePackInstaller.state is VoicePackInstallState.Installed) return
+        AlertDialog.Builder(this)
+            .setTitle("Скачать русский голос?")
+            .setMessage(
+                "Пакет занимает около 140 МБ. Он скачивается из нашего GitHub Release, " +
+                    "проверяется по SHA‑256 и после установки работает без интернета.",
+            )
+            .setNegativeButton("Не сейчас", null)
+            .setPositiveButton("Скачать по Wi‑Fi") { _, _ ->
+                voicePackInstaller.install(allowMetered = false)
+            }
+            .show()
+    }
+
+    private fun updateVoicePackUi(state: VoicePackInstallState) {
+        when (state) {
+            VoicePackInstallState.NotInstalled -> {
+                voicePackStatus.text =
+                    "Лёгкий установщик не содержит тяжёлых моделей. Скачай пакет один раз — " +
+                        "после этого распознавание и красивый русский голос работают локально."
+                voicePackButton.text = "Скачать русский голос · 140 МБ"
+                voicePackButton.isEnabled = true
+            }
+            VoicePackInstallState.Installed -> {
+                voicePackStatus.text =
+                    "Установлен. Русская речь распознаётся и озвучивается локально."
+                voicePackButton.text = "Русский голос установлен"
+                voicePackButton.isEnabled = false
+            }
+            is VoicePackInstallState.Downloading -> {
+                voicePackStatus.text = "Скачиваю пакет: ${state.percent}%. Можно не произносить команды."
+                voicePackButton.text = "Загрузка ${state.percent}%"
+                voicePackButton.isEnabled = false
+            }
+            VoicePackInstallState.Verifying -> {
+                voicePackStatus.text = "Проверяю подпись версии и SHA‑256."
+                voicePackButton.text = "Проверка пакета"
+                voicePackButton.isEnabled = false
+            }
+            VoicePackInstallState.Installing -> {
+                voicePackStatus.text = "Устанавливаю модели во внутреннее защищённое хранилище."
+                voicePackButton.text = "Установка"
+                voicePackButton.isEnabled = false
+            }
+            is VoicePackInstallState.Failed -> {
+                voicePackStatus.text = state.message
+                voicePackButton.text = "Повторить загрузку"
+                voicePackButton.isEnabled = true
+            }
+        }
+    }
+
+    private fun shouldUseWideLayout(): Boolean {
+        val configuration = resources.configuration
+        return configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+            configuration.screenWidthDp >= TABLET_MIN_WIDTH_DP
+    }
+
+    private fun addResponsivePair(
+        parent: LinearLayout,
+        first: View,
+        second: View,
+        topMargin: Int,
+        wideLayout: Boolean,
+    ) {
+        if (!wideLayout) {
+            parent.addView(first, fullWidth(topMargin))
+            parent.addView(second, fullWidth(CARD_GAP_DP))
+            return
+        }
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+        }
+        row.addView(first, weightedCard(endMargin = CARD_GAP_DP / 2))
+        row.addView(second, weightedCard(startMargin = CARD_GAP_DP / 2))
+        parent.addView(row, fullWidth(topMargin))
+    }
+
+    private fun weightedCard(
+        startMargin: Int = 0,
+        endMargin: Int = 0,
+    ) = LinearLayout.LayoutParams(
+        0,
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+        1f,
+    ).apply {
+        marginStart = dp(startMargin)
+        marginEnd = dp(endMargin)
     }
 
     private fun toggleVoiceActivation() {
@@ -384,6 +507,8 @@ class MainActivity : Activity() {
     private companion object {
         const val REQUEST_VOICE = 100
         const val REQUEST_LOCATION = 101
+        const val TABLET_MIN_WIDTH_DP = 600
+        const val CARD_GAP_DP = 14
         val BG = Color.rgb(11, 16, 24)
         val PANEL = Color.rgb(17, 28, 40)
         val LINE = Color.rgb(41, 64, 84)

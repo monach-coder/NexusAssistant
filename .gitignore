@@ -1,13 +1,16 @@
 *.iml
 .gradle/
 .idea/
+.voice-cache/
 local.properties
 build/
 captures/
 .externalNativeBuild/
 .cxx/
 app/build/
+app/libs/*.aar
+app/src/main/assets/voice/
+dist/
 models/
 *.jks
 *.keystore
-

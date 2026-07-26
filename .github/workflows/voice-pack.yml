@@ -1,0 +1,48 @@
+name: Russian voice pack
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - agent/foundation-local-child-assistant
+    tags:
+      - voice-pack-v*
+
+permissions:
+  contents: write
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache pinned voice sources
+        uses: actions/cache@v4
+        with:
+          path: .voice-cache
+          key: nexus-russian-voice-pack-v1
+
+      - name: Build verified deterministic pack
+        env:
+          NEXUS_VOICE_CACHE: ${{ github.workspace }}/.voice-cache
+        run: bash scripts/build-local-voice-pack.sh
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-russian-voice-v1
+          path: dist/nexus-russian-voice-v1.zip
+          if-no-files-found: error
+
+      - name: Publish versioned GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: voice-pack-v1
+          target_commitish: ${{ github.sha }}
+          name: Nexus Russian Voice Pack v1
+          files: dist/nexus-russian-voice-v1.zip
+          generate_release_notes: true
