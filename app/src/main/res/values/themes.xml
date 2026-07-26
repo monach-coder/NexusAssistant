@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.NexusAssistant" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#6A45FF</item>
+        <item name="android:navigationBarColor">#151126</item>
+        <item name="android:statusBarColor">#151126</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
+
