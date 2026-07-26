@@ -4,7 +4,9 @@
 package io.nexusassistant.voice
 
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import java.io.BufferedInputStream
@@ -15,13 +17,14 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArraySet
-import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipInputStream
 
 class VoicePackStore(context: Context) {
     private val appContext = context.applicationContext
     val packDirectory: File = File(appContext.filesDir, "local-models/$PACK_ID")
+    val partialDownload: File =
+        File(appContext.filesDir, "model-downloads/$PACK_ID.partial")
 
     val isInstalled: Boolean
         get() = File(packDirectory, "PACK_VERSION").readTextOrNull()?.trim() == PACK_ID &&
@@ -38,10 +41,10 @@ class VoicePackStore(context: Context) {
         val DOWNLOAD_URLS = listOf(
             "https://github.com/monach-coder/NexusAssistant/releases/download/" +
                 "voice-pack-v1/nexus-russian-voice-v1.zip",
-            "https://api.github.com/repos/monach-coder/NexusAssistant/releases/assets/490478694",
+            "https://api.github.com/repos/monach-coder/NexusAssistant/releases/assets/490487984",
         )
         const val DOWNLOAD_SHA256 =
-            "7f200769b2805024f8ac8875c2d0fbe4d538b8b4fa58e9b0e7ebe053c84e3326"
+            "7821ad091ae86dff56c6dc5ce9e8fd9a3d0bcb68d586335774615ec8a9e7d2d4"
 
         val REQUIRED_FILES = listOf(
             "asr/silero_vad.onnx",
@@ -70,25 +73,21 @@ sealed interface VoicePackInstallState {
 }
 
 /**
- * Downloads only a fixed, versioned model pack from our GitHub Release.
+ * Coordinates a foreground download of one fixed, versioned model pack.
  *
- * The archive is verified before extraction, protected from path traversal,
- * and swapped into internal app storage only after every required file exists.
+ * The partial archive is kept in internal storage, resumed with HTTP Range,
+ * verified before extraction, protected from path traversal, and swapped into
+ * the final model directory only after every required file is present.
  */
 class VoicePackInstaller private constructor(context: Context) {
     private val appContext = context.applicationContext
     private val store = VoicePackStore(appContext)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "nexus-voice-pack-installer").apply { isDaemon = true }
-    }
     private val running = AtomicBoolean(false)
     private val listeners = CopyOnWriteArraySet<(VoicePackInstallState) -> Unit>()
 
     @Volatile
-    var state: VoicePackInstallState =
-        if (store.isInstalled) VoicePackInstallState.Installed
-        else VoicePackInstallState.NotInstalled
+    var state: VoicePackInstallState = initialState()
         private set
 
     fun addListener(listener: (VoicePackInstallState) -> Unit) {
@@ -105,9 +104,7 @@ class VoicePackInstaller private constructor(context: Context) {
             publish(VoicePackInstallState.Installed)
             return
         }
-        if (!allowMetered && appContext.getSystemService(ConnectivityManager::class.java)
-                .isActiveNetworkMetered
-        ) {
+        if (!allowMetered && isMetered()) {
             publish(
                 VoicePackInstallState.Failed(
                     "Подключись к Wi‑Fi: пакет русского голоса занимает около 140 МБ.",
@@ -115,75 +112,121 @@ class VoicePackInstaller private constructor(context: Context) {
             )
             return
         }
-        if (!running.compareAndSet(false, true)) return
 
-        worker.execute {
-            val download = File(appContext.cacheDir, "${VoicePackStore.PACK_ID}.download")
-            val modelsRoot = requireNotNull(store.packDirectory.parentFile)
-            val staging = File(modelsRoot, ".${VoicePackStore.PACK_ID}.staging")
-            val backup = File(modelsRoot, ".${VoicePackStore.PACK_ID}.backup")
-            try {
-                modelsRoot.mkdirs()
-                downloadPack(download)
-                publish(VoicePackInstallState.Verifying)
-                verifySha256(download)
-                publish(VoicePackInstallState.Installing)
-
-                staging.deleteRecursively()
-                staging.mkdirs()
-                extractSafely(download, staging)
-                check(
-                    File(staging, "PACK_VERSION").readText().trim() ==
-                        VoicePackStore.PACK_ID,
-                ) { "У пакета неверная версия." }
-                check(VoicePackStore.REQUIRED_FILES.all { File(staging, it).isFile }) {
-                    "В пакете не хватает файлов локального голоса."
-                }
-
-                backup.deleteRecursively()
-                if (store.packDirectory.exists()) {
-                    check(store.packDirectory.renameTo(backup)) {
-                        "Не удалось подготовить обновление голосового пакета."
-                    }
-                }
-                if (!staging.renameTo(store.packDirectory)) {
-                    backup.renameTo(store.packDirectory)
-                    error("Не удалось установить голосовой пакет.")
-                }
-                backup.deleteRecursively()
-                download.delete()
-                publish(VoicePackInstallState.Installed)
-            } catch (error: Throwable) {
-                staging.deleteRecursively()
-                publish(
-                    VoicePackInstallState.Failed(
-                        error.message ?: "Не получилось установить русский голос.",
-                    ),
-                )
-            } finally {
-                running.set(false)
-            }
+        val intent = Intent(appContext, VoicePackDownloadService::class.java)
+            .setAction(VoicePackDownloadService.ACTION_DOWNLOAD)
+            .putExtra(VoicePackDownloadService.EXTRA_ALLOW_METERED, allowMetered)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            appContext.startForegroundService(intent)
+        } else {
+            appContext.startService(intent)
         }
     }
 
-    private fun downloadPack(output: File) {
-        val failures = mutableListOf<String>()
-        for (url in VoicePackStore.DOWNLOAD_URLS) {
-            try {
-                downloadFrom(url, output)
-                return
-            } catch (error: Throwable) {
-                output.delete()
-                failures += "${URL(url).host}: ${error.message ?: error.javaClass.simpleName}"
-            }
+    internal fun installInForeground(allowMetered: Boolean): VoicePackInstallState {
+        if (store.isInstalled) {
+            publish(VoicePackInstallState.Installed)
+            return state
         }
-        error(
-            "Не удалось найти сервер голосового пакета. Проверь Wi‑Fi, VPN и настройку " +
-                "«Частный DNS», затем повтори. ${failures.joinToString(" · ")}",
+        if (!running.compareAndSet(false, true)) return state
+
+        val download = store.partialDownload
+        val modelsRoot = requireNotNull(store.packDirectory.parentFile)
+        val staging = File(modelsRoot, ".${VoicePackStore.PACK_ID}.staging")
+        val backup = File(modelsRoot, ".${VoicePackStore.PACK_ID}.backup")
+        try {
+            check(allowMetered || !isMetered()) {
+                "Wi‑Fi отключился. Скачанная часть сохранена — подключись к Wi‑Fi и продолжи."
+            }
+            modelsRoot.mkdirs()
+            download.parentFile?.mkdirs()
+            downloadPack(download, allowMetered)
+            publish(VoicePackInstallState.Verifying)
+            verifySha256(download)
+            publish(VoicePackInstallState.Installing)
+
+            staging.deleteRecursively()
+            staging.mkdirs()
+            extractSafely(download, staging)
+            check(
+                File(staging, "PACK_VERSION").readText().trim() ==
+                    VoicePackStore.PACK_ID,
+            ) { "У пакета неверная версия." }
+            check(VoicePackStore.REQUIRED_FILES.all { File(staging, it).isFile }) {
+                "В пакете не хватает файлов локального голоса."
+            }
+
+            backup.deleteRecursively()
+            if (store.packDirectory.exists()) {
+                check(store.packDirectory.renameTo(backup)) {
+                    "Не удалось подготовить обновление голосового пакета."
+                }
+            }
+            if (!staging.renameTo(store.packDirectory)) {
+                backup.renameTo(store.packDirectory)
+                error("Не удалось установить голосовой пакет.")
+            }
+            backup.deleteRecursively()
+            download.delete()
+            publish(VoicePackInstallState.Installed)
+        } catch (error: Throwable) {
+            staging.deleteRecursively()
+            publish(
+                VoicePackInstallState.Failed(
+                    error.message ?: "Не получилось установить русский голос.",
+                ),
+            )
+        } finally {
+            running.set(false)
+        }
+        return state
+    }
+
+    private fun initialState(): VoicePackInstallState {
+        if (store.isInstalled) return VoicePackInstallState.Installed
+        val partialBytes = store.partialDownload.length()
+        if (partialBytes <= 0L) return VoicePackInstallState.NotInstalled
+        val percent = downloadPercent(partialBytes)
+        return VoicePackInstallState.Failed(
+            "Сохранено $percent% пакета. Нажми «Продолжить» — заново скачивать не придётся.",
         )
     }
 
-    private fun downloadFrom(url: String, output: File) {
+    private fun isMetered(): Boolean =
+        appContext.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
+
+    private fun downloadPack(output: File, allowMetered: Boolean) {
+        if (output.length() == VoicePackStore.DOWNLOAD_SIZE_BYTES) return
+        val failures = mutableListOf<String>()
+        repeat(MAX_DOWNLOAD_ROUNDS) { round ->
+            for (url in VoicePackStore.DOWNLOAD_URLS) {
+                try {
+                    downloadFrom(url, output, allowMetered)
+                    check(output.length() == VoicePackStore.DOWNLOAD_SIZE_BYTES) {
+                        "получено ${output.length()} из ${VoicePackStore.DOWNLOAD_SIZE_BYTES} байт"
+                    }
+                    return
+                } catch (error: Throwable) {
+                    failures += "${URL(url).host}: ${error.message ?: error.javaClass.simpleName}"
+                }
+            }
+            if (round < MAX_DOWNLOAD_ROUNDS - 1) {
+                Thread.sleep(RETRY_DELAYS_MS[round])
+            }
+        }
+        error(
+            "Загрузка прервалась, но уже скачанная часть сохранена. Проверь Wi‑Fi, VPN и " +
+                "«Частный DNS», затем нажми «Продолжить». ${failures.takeLast(2).joinToString(" · ")}",
+        )
+    }
+
+    private fun downloadFrom(url: String, output: File, allowMetered: Boolean) {
+        var existingBytes = output.length()
+        if (existingBytes > VoicePackStore.DOWNLOAD_SIZE_BYTES) {
+            output.delete()
+            existingBytes = 0L
+        }
+
         val connection = URL(url).openConnection() as HttpURLConnection
         try {
             connection.instanceFollowRedirects = true
@@ -191,27 +234,52 @@ class VoicePackInstaller private constructor(context: Context) {
             connection.readTimeout = 45_000
             connection.setRequestProperty("User-Agent", "NexusAssistant/${VoicePackStore.PACK_ID}")
             connection.setRequestProperty("Accept", "application/octet-stream")
-            connection.connect()
-            check(connection.responseCode in 200..299) {
-                "сервер ответил кодом ${connection.responseCode}"
+            if (existingBytes > 0L) {
+                connection.setRequestProperty("Range", "bytes=$existingBytes-")
             }
-            val total = connection.contentLengthLong.takeIf { it > 0 }
-                ?: VoicePackStore.DOWNLOAD_SIZE_BYTES
-            var received = 0L
-            var lastPercent = -1
+            connection.connect()
+
+            val mode = decideDownloadWriteMode(
+                existingBytes = existingBytes,
+                expectedBytes = VoicePackStore.DOWNLOAD_SIZE_BYTES,
+                responseCode = connection.responseCode,
+            )
+            if (mode == DownloadWriteMode.COMPLETE) {
+                publish(VoicePackInstallState.Downloading(99))
+                return
+            }
+
+            val append = mode == DownloadWriteMode.APPEND
+            if (!append) {
+                existingBytes = 0L
+            }
+            var received = existingBytes
+            var lastPercent = downloadPercent(received).coerceAtMost(99)
+            publish(VoicePackInstallState.Downloading(lastPercent))
+
             BufferedInputStream(connection.inputStream).use { input ->
-                BufferedOutputStream(FileOutputStream(output)).use { file ->
-                    val buffer = ByteArray(128 * 1024)
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        file.write(buffer, 0, count)
-                        received += count
-                        val percent = ((received * 100) / total).toInt().coerceIn(0, 99)
-                        if (percent != lastPercent) {
-                            lastPercent = percent
-                            publish(VoicePackInstallState.Downloading(percent))
+                FileOutputStream(output, append).use { rawFile ->
+                    val file = BufferedOutputStream(rawFile)
+                    try {
+                        val buffer = ByteArray(128 * 1024)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            check(allowMetered || !isMetered()) {
+                                "Wi‑Fi отключился. Скачанная часть сохранена."
+                            }
+                            file.write(buffer, 0, count)
+                            received += count
+                            val percent = downloadPercent(received).coerceAtMost(99)
+                            if (percent != lastPercent) {
+                                lastPercent = percent
+                                publish(VoicePackInstallState.Downloading(percent))
+                            }
                         }
+                        file.flush()
+                        rawFile.fd.sync()
+                    } finally {
+                        file.close()
                     }
                 }
             }
@@ -220,7 +288,15 @@ class VoicePackInstaller private constructor(context: Context) {
         }
     }
 
+    private fun downloadPercent(bytes: Long): Int =
+        ((bytes.coerceAtLeast(0L) * 100L) / VoicePackStore.DOWNLOAD_SIZE_BYTES)
+            .toInt()
+            .coerceIn(0, 100)
+
     private fun verifySha256(file: File) {
+        check(file.length() == VoicePackStore.DOWNLOAD_SIZE_BYTES) {
+            "Пакет скачан не полностью. Сохранённая часть будет продолжена."
+        }
         val digest = MessageDigest.getInstance("SHA-256")
         BufferedInputStream(file.inputStream()).use { input ->
             val buffer = ByteArray(128 * 1024)
@@ -231,8 +307,12 @@ class VoicePackInstaller private constructor(context: Context) {
             }
         }
         val actual = digest.digest().joinToString("") { "%02x".format(it) }
-        check(actual == VoicePackStore.DOWNLOAD_SHA256) {
-            "Проверка целостности не пройдена. Пакет удалён."
+        if (actual != VoicePackStore.DOWNLOAD_SHA256) {
+            file.delete()
+            error(
+                "Проверка целостности не пройдена. Неверный пакет удалён; " +
+                    "безопасные модели и память не затронуты.",
+            )
         }
     }
 
@@ -268,6 +348,9 @@ class VoicePackInstaller private constructor(context: Context) {
     }
 
     companion object {
+        private const val MAX_DOWNLOAD_ROUNDS = 3
+        private val RETRY_DELAYS_MS = longArrayOf(1_500L, 4_000L)
+
         @Volatile
         private var instance: VoicePackInstaller? = null
 

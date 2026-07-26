@@ -3,8 +3,6 @@ name: Russian voice pack
 on:
   workflow_dispatch:
   push:
-    branches:
-      - agent/foundation-local-child-assistant
     tags:
       - voice-pack-v*
 
@@ -30,6 +28,11 @@ jobs:
         env:
           NEXUS_VOICE_CACHE: ${{ github.workspace }}/.voice-cache
         run: bash scripts/build-local-voice-pack.sh
+
+      - name: Verify pinned installer digest
+        run: |
+          echo "7821ad091ae86dff56c6dc5ce9e8fd9a3d0bcb68d586335774615ec8a9e7d2d4  dist/nexus-russian-voice-v1.zip" |
+            sha256sum --check
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4

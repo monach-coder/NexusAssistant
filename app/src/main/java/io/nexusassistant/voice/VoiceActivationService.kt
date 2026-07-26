@@ -89,7 +89,7 @@ class VoiceActivationService : Service() {
             text = "Микрофон включён локально · скажи «${preferences.assistantName}»",
         )
         scheduleListening()
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

@@ -77,12 +77,32 @@ install -m 0644 "${work_dir}/${tts_name}/LICENSE" \
     "${pack_root}/licenses/supertonic-MIT.txt"
 
 printf 'nexus-russian-voice-v1\n' > "${pack_root}/PACK_VERSION"
-find "${pack_root}" -exec touch -d '@1704067200' {} +
+TZ=UTC find "${pack_root}" -exec touch -d '@1704067200' {} +
 mkdir -p "${output_dir}"
 rm -f "${output_path}"
 (
     cd "${work_dir}"
-    zip -X -9 -r "${output_path}" russian-v1
+    TZ=UTC zip -X -9 "${output_path}" -@ <<'PACK_FILES'
+russian-v1/
+russian-v1/tts/
+russian-v1/tts/tts.json
+russian-v1/tts/text_encoder.int8.onnx
+russian-v1/tts/vocoder.int8.onnx
+russian-v1/tts/voice.bin
+russian-v1/tts/vector_estimator.int8.onnx
+russian-v1/tts/duration_predictor.int8.onnx
+russian-v1/tts/unicode_indexer.bin
+russian-v1/asr/
+russian-v1/asr/silero_vad.onnx
+russian-v1/asr/tokens.txt
+russian-v1/asr/encoder.int8.onnx
+russian-v1/asr/joiner.int8.onnx
+russian-v1/asr/decoder.onnx
+russian-v1/licenses/
+russian-v1/licenses/sherpa-onnx-and-russian-asr-APACHE-2.0.txt
+russian-v1/licenses/supertonic-MIT.txt
+russian-v1/PACK_VERSION
+PACK_FILES
 )
 
 sha256sum "${output_path}"

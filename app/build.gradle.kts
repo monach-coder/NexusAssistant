@@ -11,8 +11,8 @@ android {
         applicationId = "io.nexusassistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.4.1-voice-download-fallback"
+        versionCode = 6
+        versionName = "0.5.0-background-voice-pack"
 
         testInstrumentationRunner = "android.app.Instrumentation"
 

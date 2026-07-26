@@ -105,6 +105,11 @@ class MainActivity : Activity() {
                     "Чтобы голос был честно виден и работал, разреши микрофон и уведомления."
             }
             REQUEST_LOCATION -> showLocationStatus()
+            REQUEST_VOICE_PACK -> {
+                if (hasNotificationPermission()) startVoicePackDownload()
+                else voicePackStatus.text =
+                    "Нужно разрешить уведомления: загрузка работает в фоне и всегда видна в шторке."
+            }
         }
     }
 
@@ -257,13 +262,32 @@ class MainActivity : Activity() {
             .setTitle("Скачать русский голос?")
             .setMessage(
                 "Пакет занимает около 140 МБ. Он скачивается из нашего GitHub Release, " +
-                    "проверяется по SHA‑256 и после установки работает без интернета.",
+                    "проверяется по SHA‑256 и после установки работает без интернета. " +
+                    "Экран можно выключить — загрузка продолжится в фоне.",
             )
             .setNegativeButton("Не сейчас", null)
             .setPositiveButton("Скачать по Wi‑Fi") { _, _ ->
-                voicePackInstaller.install(allowMetered = false)
+                if (hasNotificationPermission()) {
+                    startVoicePackDownload()
+                } else {
+                    requestPermissions(
+                        arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                        REQUEST_VOICE_PACK,
+                    )
+                }
             }
             .show()
+    }
+
+    private fun hasNotificationPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun startVoicePackDownload() {
+        voicePackInstaller.install(allowMetered = false)
+        voicePackStatus.text =
+            "Запускаю фоновую загрузку. Её ход будет виден в шторке; экран можно выключить."
     }
 
     private fun updateVoicePackUi(state: VoicePackInstallState) {
@@ -282,7 +306,9 @@ class MainActivity : Activity() {
                 voicePackButton.isEnabled = false
             }
             is VoicePackInstallState.Downloading -> {
-                voicePackStatus.text = "Скачиваю пакет: ${state.percent}%. Можно не произносить команды."
+                voicePackStatus.text =
+                    "Скачиваю пакет в фоне: ${state.percent}%. Экран можно выключить; " +
+                        "при обрыве продолжу с сохранённого места."
                 voicePackButton.text = "Загрузка ${state.percent}%"
                 voicePackButton.isEnabled = false
             }
@@ -507,6 +533,7 @@ class MainActivity : Activity() {
     private companion object {
         const val REQUEST_VOICE = 100
         const val REQUEST_LOCATION = 101
+        const val REQUEST_VOICE_PACK = 102
         const val TABLET_MIN_WIDTH_DP = 600
         const val CARD_GAP_DP = 14
         val BG = Color.rgb(11, 16, 24)
