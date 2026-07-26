@@ -10,12 +10,41 @@ import android.location.Location
 import android.location.LocationManager
 import kotlin.math.round
 
+enum class PositioningSignal {
+    GNSS,
+    WIFI,
+    BLUETOOTH_BEACON,
+    TRUSTED_BLUETOOTH_RELAY,
+    CELL_TOWER,
+    PASSIVE_SYSTEM,
+    UNKNOWN,
+}
+
+/**
+ * The operating system normally returns one fused coordinate rather than the
+ * Wi-Fi access points or cell towers used to calculate it. Raw SSIDs, BSSIDs,
+ * Bluetooth addresses and cell IDs must never leave the platform location
+ * provider or be persisted by Nexus Assistant.
+ */
+data class HybridPositioningCapabilities(
+    val acceptedSignals: Set<PositioningSignal> = setOf(
+        PositioningSignal.GNSS,
+        PositioningSignal.WIFI,
+        PositioningSignal.BLUETOOTH_BEACON,
+        PositioningSignal.TRUSTED_BLUETOOTH_RELAY,
+        PositioningSignal.CELL_TOWER,
+        PositioningSignal.PASSIVE_SYSTEM,
+    ),
+    val storesRawRadioIdentifiers: Boolean = false,
+)
+
 data class DeviceLocationSnapshot(
     val latitude: Double,
     val longitude: Double,
     val accuracyMeters: Float,
     val observedAtMillis: Long,
     val provider: String,
+    val possibleSignals: Set<PositioningSignal>,
 ) {
     /**
      * Weather rarely needs a house-level coordinate. A 0.1-degree grid is
@@ -64,7 +93,18 @@ class AndroidDeviceLocationContext(private val context: Context) {
             accuracyMeters = best.accuracy,
             observedAtMillis = best.time,
             provider = best.provider.orEmpty(),
+            possibleSignals = signalsFor(best.provider),
         )
+    }
+
+    private fun signalsFor(provider: String?): Set<PositioningSignal> = when (provider) {
+        LocationManager.GPS_PROVIDER -> setOf(PositioningSignal.GNSS)
+        LocationManager.NETWORK_PROVIDER -> setOf(
+            PositioningSignal.WIFI,
+            PositioningSignal.CELL_TOWER,
+        )
+        LocationManager.PASSIVE_PROVIDER -> setOf(PositioningSignal.PASSIVE_SYSTEM)
+        else -> setOf(PositioningSignal.UNKNOWN)
     }
 
     /**

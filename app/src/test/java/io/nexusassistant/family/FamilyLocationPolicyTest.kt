@@ -3,6 +3,9 @@
  */
 package io.nexusassistant.family
 
+import io.nexusassistant.location.PositioningSignal
+import java.security.KeyPairGenerator
+import java.security.spec.ECGenParameterSpec
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -59,5 +62,37 @@ class FamilyLocationPolicyTest {
                 nowMillis = 1_000L,
             ),
         )
+    }
+
+    @Test
+    fun routePointIsEncryptedForOneGuardianAndCanBeOpenedWithTheirPrivateKey() {
+        val keyPair = KeyPairGenerator.getInstance("EC").apply {
+            initialize(ECGenParameterSpec("secp256r1"))
+        }.generateKeyPair()
+        val pairedGuardian = guardian.copy(
+            encryptionPublicKey = keyPair.public.encoded,
+            encryptionKeyId = "parent-key-1",
+        )
+        val sample = ChildLocationSample(
+            latitude = 55.7558,
+            longitude = 37.6173,
+            accuracyMeters = 18.5f,
+            capturedAtMillis = 12_345L,
+            batteryPercent = 62,
+            positioningSignals = setOf(
+                PositioningSignal.GNSS,
+                PositioningSignal.WIFI,
+                PositioningSignal.CELL_TOWER,
+            ),
+        )
+
+        val crypto = FamilyLocationPacketCrypto()
+        val packet = crypto.encryptForGuardian(sample, pairedGuardian, sequence = 7L)
+        val decrypted = crypto.decryptForGuardian(packet, keyPair.private)
+
+        assertEquals(sample, decrypted)
+        assertEquals("device-1", packet.guardianDeviceId)
+        assertEquals(FamilyLocationCryptoSuite.SUITE, packet.encryptionSuite)
+        assertTrue(packet.cipherText.isNotEmpty())
     }
 }

@@ -3,6 +3,8 @@
  */
 package io.nexusassistant.family
 
+import io.nexusassistant.location.PositioningSignal
+
 data class TrustedGuardianDevice(
     val guardianId: String,
     val displayName: String,
@@ -10,6 +12,8 @@ data class TrustedGuardianDevice(
     val encryptionPublicKey: ByteArray,
     val pairedAtMillis: Long,
     val revoked: Boolean,
+    val encryptionKeyId: String = "",
+    val encryptionAlgorithm: String = FamilyLocationCryptoSuite.KEY_AGREEMENT,
 )
 
 data class ChildLocationSample(
@@ -18,6 +22,11 @@ data class ChildLocationSample(
     val accuracyMeters: Float,
     val capturedAtMillis: Long,
     val batteryPercent: Int,
+    /**
+     * General signal classes are useful for confidence display. This must
+     * never contain an SSID, BSSID, Bluetooth address or cellular identifier.
+     */
+    val positioningSignals: Set<PositioningSignal> = emptySet(),
 )
 
 /**
@@ -31,6 +40,8 @@ data class EncryptedChildLocationPacket(
     val ephemeralPublicKey: ByteArray,
     val nonce: ByteArray,
     val cipherText: ByteArray,
+    val keyId: String = "",
+    val encryptionSuite: String = FamilyLocationCryptoSuite.SUITE,
 )
 
 data class GuardianPairingRequest(
